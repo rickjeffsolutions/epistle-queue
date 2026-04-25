@@ -1,0 +1,92 @@
+# epistola-queue .gitignore
+# ultima modificatio: noctis hora secunda, non dormio
+# Benedictus auctor huius mali — id est, ego ipse
+
+# --- sigillum / clavis materiale ---
+# NUNQUAM in repositorio! Pater Hieronymus me occidet si hoc committam
+*.seal
+*.wax
+*.sigil
+sigillum_privatum/
+clavis_sigilli/
+seal_keys/
+*.pem
+*.p12
+*.pfx
+*.der
+privkey_*
+# TODO: ask Casimir why we even generate .seal files in /tmp sometimes — CR-2291
+
+# --- cera / dripping logs ---
+# these get HUGE, like 400MB after a synod session, don't ask
+cera_log/
+*.wax_drip
+wax_drippings*.log
+drip_*.log
+dispensatio_cerae/
+# пока не трогай это directory structure, Sofija refactored it wrong in March
+
+# --- compiled dispatch binaries ---
+dispatch/bin/
+*.dispatch
+*.disp
+build/
+dist/
+out/
+nuntius_compiled/
+legatus_*_build/
+epistola_runner
+# 이게 왜 작동하는지 모르겠음 but removing this line breaks everything, JIRA-8827
+*.exe
+*.out
+*.app
+a.out
+
+# --- runtime / temp ---
+*.tmp
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+*.pyo
+.env
+.env.*
+!.env.example
+# TODO: move all the API stuff to vault — Fatima said this is fine for now
+# (it is not fine)
+config/secrets.local.*
+config/credentials_prod.*
+local_config.yml
+
+# --- logs generales ---
+logs/
+*.log
+!logs/.gitkeep
+nuntius_*.log
+epistola_error_*.log
+
+# --- IDE / editores ---
+.idea/
+.vscode/
+*.iml
+.project
+.classpath
+*.sublime-workspace
+
+# --- database locale ---
+*.sqlite
+*.sqlite3
+*.db
+local_db/
+synodus_data_local/
+
+# --- coverage / test artifacts ---
+coverage/
+.coverage
+htmlcov/
+*.cover
+.pytest_cache/
+# non intellego cur tests transeant in machina mea et non in CI — blocked since March 14
