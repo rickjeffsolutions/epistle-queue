@@ -1,36 +1,112 @@
-# CHANGELOG
+# Changelog
 
-All notable changes to EpistleQueue will be noted here. I try to keep this up to date.
-
----
-
-## [2.4.1] - 2026-04-02
-
-- Fixed a regression introduced in 2.4.0 where countersignature validation was skipping the second signatory in certain apostolic exhortation workflows (#1337). This was a bad one, sorry.
-- Tightened up read-receipt confirmation logic so dispatch timestamps actually reflect when the communiqué left the queue rather than when it was enqueued. Closes #1421.
-- Minor fixes.
+All notable changes to EpistleQueue will be documented here.
+Format loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+Versioning is *mostly* semver. Mostly.
 
 ---
 
-## [2.4.0] - 2026-03-14
+## [1.4.0] - 2025-11-03
 
-- Overhauled the protocol hierarchy engine to properly enforce inter-dicastery precedence rules — permanent secretaries no longer appear below auxiliary countersignatories in the approval chain (#892). Took longer than expected but it's solid now.
-- Added subject-matter faceting to the archive index; you can now filter by pastoral vs. doctrinal vs. administrative correspondence without it falling back to a full scan every time.
-- Introduced draft versioning with a proper diff view so you can actually see what changed between the second and third revision of a pastoral letter without just trusting your memory.
-- Performance improvements.
+### Added
+- Bulk dispatch preview mode (EQ-304)
+- Addressee import from CSV with UTF-8 BOM handling (finally, took 3 weeks — EQ-298)
+- `--dry-run` flag for the dispatch CLI
+
+### Fixed
+- Race condition in the queue flusher when retry backoff exceeded 30s (EQ-301)
+- Signatory chain would silently drop the tertiary signer if the chain had >4 entries. Nobody noticed for two months. Cool.
+
+### Changed
+- Default throttle window bumped from 500ms to 1200ms after the SendGrid incident
 
 ---
 
-## [2.3.2] - 2025-11-29
+## [1.3.8] - 2025-09-17
 
-- Addressee lookup was choking on hyphenated dicastery names in certain edge cases. Patched the tokenizer. (#441)
-- Ministerial decree templates now carry their required countersignatory roles through the copy-forward flow instead of silently dropping them. This was causing dispatches to go out under-signed, which is not great.
+### Fixed
+- Addressee index would corrupt on hard restart if an in-flight dispatch hadn't ACK'd (EQ-287)
+- `chain.verify()` returned `True` unconditionally when `strict=False` — this was not intentional (EQ-291, thanks Priya for catching this in staging)
+
+### Notes
+- Nadia said the throttle issue is "by design" but I disagree. Opening EQ-295.
 
 ---
 
-## [2.2.0] - 2025-08-07
+## [1.3.7] - 2025-08-04
 
-- First pass at the bulk-dispatch interface for encyclical distribution lists. Still a few rough edges with very large addressee sets but it works for the common case.
-- Reworked how the archive handles superseded correspondence — prior versions of a letter are now properly linked under a canonical thread ID rather than floating loose in the index.
-- Signatory role definitions are now configurable per institution rather than hardcoded. Should have done this a long time ago.
-- Minor fixes.
+### Fixed
+- Fix null deref in `DispatchEngine.flush()` when queue is empty at startup
+- Typo in error message: "addresee" → "addressee" (only took 14 months)
+
+---
+
+## [1.3.5] - 2025-06-22
+
+### Added
+- Signatory chain audit log (EQ-271)
+- Rate-limit headers forwarded to upstream when throttle kicks in
+
+### Changed
+- Rewrote addressee index from scratch. Old one was... let's not talk about it. EQ-244 if you want the full story.
+
+---
+
+## [1.3.2] - 2025-04-09
+
+### Fixed
+- Dispatch engine would throttle itself into a death loop if upstream returned 429 AND the local queue was saturated simultaneously. Took three days to repro. EQ-253.
+- Chain verifier skipped signature slot 0 when chain length was exactly 1 (EQ-256)
+
+---
+
+## [1.2.0] - 2025-01-14
+
+### Added
+- Initial signatory chain support (EQ-201)
+- Addressee index v2 with partial-match lookup
+- Dispatch engine throttling — very rough, будет доработано позже
+
+### Known Issues
+- Throttle min-interval not respected under high concurrency. EQ-214. Known. Working on it. Sort of.
+
+---
+
+## [1.1.3] - 2024-10-29
+
+### Fixed
+- Memory leak in addressee cache eviction (EQ-188)
+- Dispatch engine would not drain the queue on SIGTERM
+
+---
+
+## [1.0.0] - 2024-08-01
+
+Initial production release. Don't look at the git history before this date.
+
+---
+
+<!-- EQ-341 opened 2026-06-09 — Rafael pinged me about the reindex issue, patching in 1.4.2 below -->
+
+## [1.4.2] - 2026-06-16
+
+### Fixed
+
+- **Signatory chain** — tertiary signatories were being silently skipped during chain traversal when the chain was reloaded from disk after a warm restart. Root cause: `ChainLoader.rehydrate()` was off-by-one on slot indexing. EQ-337. Merci beaucoup Rafael pour le rapport détaillé, ça m'a sauvé deux jours de debug.
+
+- **Dispatch engine throttling** — the throttle window was not being respected when a burst of >200 messages arrived within a single tick. The per-window counter was resetting prematurely because `monotonic_ns()` was being truncated to ms before comparison. EQ-339. Subtle. Annoying. Fixed.
+
+- **Addressee index reindexing** — full reindex triggered by `eq reindex --full` would occasionally leave a stale cursor in the B-tree when the index size crossed ~50k entries. Affected deployments that had been running since before the v1.3.5 index rewrite (see above). EQ-341. Took Dmitri and me about four hours to narrow down — the cursor wasn't being invalidated on shard rotation. الحل بسيط جداً في النهاية لكن الإيجاد كان مؤلماً.
+
+- Bonus fix: `eq status` now exits with code 1 when the dispatch engine is in a degraded state. It was exiting 0 before. Why. Why was it doing that. EQ-342.
+
+### Changed
+
+- Throttle defaults updated again — minimum interval is now 800ms (was 1200ms). We overshot. EQ-338.
+- Addressee index reindex now emits progress events every 1000 entries instead of only at completion. Useful for large deployments. Suggested by Yuki in the team sync 2026-06-03.
+- `ChainLoader.rehydrate()` now validates slot count on load and raises `ChainIntegrityError` instead of silently truncating. Breaking if you're catching bare `Exception` — you shouldn't be doing that anyway.
+
+### Notes
+
+- The 1.4.1 tag was a mistake. It was pushed, immediately yanked, never released. Pretend it doesn't exist. Long story, ask me offline.
+- Still no fix for EQ-314 (throttle burst headroom under IPv6 dual-stack). That one is a rabbit hole I am not going down tonight.
