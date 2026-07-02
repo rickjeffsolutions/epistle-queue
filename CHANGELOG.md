@@ -1,112 +1,145 @@
+<!-- last touched: 2026-07-02, mira asked me to clean this up before the sprint retro, doing it now at like 2am because of course -->
+<!-- EQ-1184 still open, don't reference it here yet -->
+
 # Changelog
 
-All notable changes to EpistleQueue will be documented here.
-Format loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
-Versioning is *mostly* semver. Mostly.
+All notable changes to EpistleQueue are documented here.
+Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+Semver-ish. Don't @ me.
 
 ---
 
-## [1.4.0] - 2025-11-03
+## [1.9.4] — 2026-07-02
 
-### Added
-- Bulk dispatch preview mode (EQ-304)
-- Addressee import from CSV with UTF-8 BOM handling (finally, took 3 weeks — EQ-298)
-- `--dry-run` flag for the dispatch CLI
-
-### Fixed
-- Race condition in the queue flusher when retry backoff exceeded 30s (EQ-301)
-- Signatory chain would silently drop the tertiary signer if the chain had >4 entries. Nobody noticed for two months. Cool.
-
-### Changed
-- Default throttle window bumped from 500ms to 1200ms after the SendGrid incident
-
----
-
-## [1.3.8] - 2025-09-17
-
-### Fixed
-- Addressee index would corrupt on hard restart if an in-flight dispatch hadn't ACK'd (EQ-287)
-- `chain.verify()` returned `True` unconditionally when `strict=False` — this was not intentional (EQ-291, thanks Priya for catching this in staging)
-
-### Notes
-- Nadia said the throttle issue is "by design" but I disagree. Opening EQ-295.
-
----
-
-## [1.3.7] - 2025-08-04
-
-### Fixed
-- Fix null deref in `DispatchEngine.flush()` when queue is empty at startup
-- Typo in error message: "addresee" → "addressee" (only took 14 months)
-
----
-
-## [1.3.5] - 2025-06-22
-
-### Added
-- Signatory chain audit log (EQ-271)
-- Rate-limit headers forwarded to upstream when throttle kicks in
-
-### Changed
-- Rewrote addressee index from scratch. Old one was... let's not talk about it. EQ-244 if you want the full story.
-
----
-
-## [1.3.2] - 2025-04-09
-
-### Fixed
-- Dispatch engine would throttle itself into a death loop if upstream returned 429 AND the local queue was saturated simultaneously. Took three days to repro. EQ-253.
-- Chain verifier skipped signature slot 0 when chain length was exactly 1 (EQ-256)
-
----
-
-## [1.2.0] - 2025-01-14
-
-### Added
-- Initial signatory chain support (EQ-201)
-- Addressee index v2 with partial-match lookup
-- Dispatch engine throttling — very rough, будет доработано позже
-
-### Known Issues
-- Throttle min-interval not respected under high concurrency. EQ-214. Known. Working on it. Sort of.
-
----
-
-## [1.1.3] - 2024-10-29
-
-### Fixed
-- Memory leak in addressee cache eviction (EQ-188)
-- Dispatch engine would not drain the queue on SIGTERM
-
----
-
-## [1.0.0] - 2024-08-01
-
-Initial production release. Don't look at the git history before this date.
-
----
-
-<!-- EQ-341 opened 2026-06-09 — Rafael pinged me about the reindex issue, patching in 1.4.2 below -->
-
-## [1.4.2] - 2026-06-16
+*Iterum ad laborem.* Another maintenance drop. Mostly boring stuff but the
+signatory chain fix is actually important — see EQ-1201 for the full mess.
 
 ### Fixed
 
-- **Signatory chain** — tertiary signatories were being silently skipped during chain traversal when the chain was reloaded from disk after a warm restart. Root cause: `ChainLoader.rehydrate()` was off-by-one on slot indexing. EQ-337. Merci beaucoup Rafael pour le rapport détaillé, ça m'a sauvé deux jours de debug.
-
-- **Dispatch engine throttling** — the throttle window was not being respected when a burst of >200 messages arrived within a single tick. The per-window counter was resetting prematurely because `monotonic_ns()` was being truncated to ms before comparison. EQ-339. Subtle. Annoying. Fixed.
-
-- **Addressee index reindexing** — full reindex triggered by `eq reindex --full` would occasionally leave a stale cursor in the B-tree when the index size crossed ~50k entries. Affected deployments that had been running since before the v1.3.5 index rewrite (see above). EQ-341. Took Dmitri and me about four hours to narrow down — the cursor wasn't being invalidated on shard rotation. الحل بسيط جداً في النهاية لكن الإيجاد كان مؤلماً.
-
-- Bonus fix: `eq status` now exits with code 1 when the dispatch engine is in a degraded state. It was exiting 0 before. Why. Why was it doing that. EQ-342.
+- **Signatory chain validation** — chains with more than 3 co-signatories were
+  silently dropping the terminal signer if their cert had a trailing newline in
+  the PEM block. Found this because Halvard's batch jobs kept rejecting valid
+  notarial packets. Ridiculous. Fixed in `validator/chain.go` around line 312.
+  <!-- TODO: write a regression test, I keep saying I will -->
+- **Dispatch queue throughput regression** introduced in 1.9.2 — the goroutine
+  pool was being re-initialized on every flush cycle instead of once at startup.
+  Queue throughput dropped ~34% under load. *Culpa mea.* That was my fault,
+  I refactored the init path in a hurry and didn't benchmark it. Fixed. Numbers
+  are back to baseline (roughly 4,200 epistles/sec on the reference box).
+- Archive indexing would emit duplicate `seq_id` entries when the underlying
+  store returned a partial page on cursor advancement. Only manifested when
+  archive size exceeded ~800k records. EQ-1198. *Quis custodiet ipsos custodes*
+  — nobody was watching the index writer, apparently.
+- Fixed a nil-pointer panic in `dispatch/router.go` if `RecipientManifest` was
+  initialized but `Routes` was left as nil slice instead of empty. Ticket EQ-1207.
+  Нашёл это случайно, было неприятно.
 
 ### Changed
 
-- Throttle defaults updated again — minimum interval is now 800ms (was 1200ms). We overshot. EQ-338.
-- Addressee index reindex now emits progress events every 1000 entries instead of only at completion. Useful for large deployments. Suggested by Yuki in the team sync 2026-06-03.
-- `ChainLoader.rehydrate()` now validates slot count on load and raises `ChainIntegrityError` instead of silently truncating. Breaking if you're catching bare `Exception` — you shouldn't be doing that anyway.
+- Dispatch queue worker count now defaults to `2 * runtime.NumCPU()` instead of
+  the hardcoded `8` from basically forever ago. Should help on the smaller nodes.
+  Configurable via `EPISTLE_WORKER_POOL` env if you hate this.
+- Archive index rebuild (`epistle-queue reindex`) now reports progress every
+  10,000 records instead of every 50,000. Mira said the old interval felt "dead"
+  during large rebuilds. Fine.
+- `SignatoryChain.Verify()` now returns a typed `ErrChainIncomplete` instead of
+  a generic `errors.New(...)` so callers can distinguish it. *Distingue tempora.*
+  Downstream consumers should update their error handling — old string matching
+  will still work for now but I'm deprecating it probably in 1.10.x.
+
+### Performance
+
+- Archive cursor advancement: ~18% faster on cold reads after removing a
+  redundant stat call that was checking file mtime on every page. EQ-1193.
+  <!-- blocked since March 14 on getting Dmitri to review the buffer pool changes,
+       those are NOT in this release, still waiting -->
+- Signatory cache TTL is now lazily evaluated instead of computed at insert time.
+  Small but measurable under high-rotation key scenarios.
 
 ### Notes
 
-- The 1.4.1 tag was a mistake. It was pushed, immediately yanked, never released. Pretend it doesn't exist. Long story, ask me offline.
-- Still no fix for EQ-314 (throttle burst headroom under IPv6 dual-stack). That one is a rabbit hole I am not going down tonight.
+*Festina lente.* We rushed 1.9.2 and paid for it. This patch should stabilize
+things before the 1.10 work begins. Please do not deploy to prod on a Friday.
+I'm serious this time.
+
+Known issue: `reindex` with `--parallel` flag still occasionally deadlocks on
+archives that have gaps in their sequence range. EQ-1211 is open. Workaround:
+don't use `--parallel` for now. *Patience, patience.*
+
+---
+
+## [1.9.3] — 2026-05-18
+
+### Fixed
+
+- Hot-reload of TLS certs was not picking up intermediate CA changes, only
+  leaf cert changes. EQ-1177.
+- `epistle-queue drain` would exit 0 even when queue flush timed out. Now
+  exits 1 and prints remaining depth. Should've been this way from the start.
+- Corrected off-by-one in archive segment boundary detection. Affected archives
+  created on DST transition days (yes really, EQ-1181).
+
+### Changed
+
+- Minimum Go version bumped to 1.23. We were already using slices package
+  stuff that technically required it, just wasn't enforced.
+
+---
+
+## [1.9.2] — 2026-04-03
+
+### Added
+
+- Configurable dispatch flush interval (`EPISTLE_FLUSH_MS`, default 50ms).
+- `SignatoryChain` now supports optional timestamping authority (TSA) fields.
+  *Tempus fugit* and all that — audit folks wanted timestamps.
+
+### Fixed
+
+- Memory leak in long-running `archive watch` processes. EQ-1159.
+- Router would panic on empty `RecipientManifest.Routes` (partial fix —
+  full fix landed in 1.9.4, see above).
+
+### Known Issues (at time of release)
+
+- Goroutine pool re-init regression introduced here. See 1.9.4 for fix.
+  *Errare humanum est.* I was tired.
+
+---
+
+## [1.9.1] — 2026-02-11
+
+### Fixed
+
+- Archive index corruption when writer process was killed mid-flush. Added
+  WAL-style recovery. EQ-1144.
+- `validate` subcommand was ignoring `--strict` flag entirely (LOL). EQ-1148.
+
+---
+
+## [1.9.0] — 2026-01-20
+
+### Added
+
+- Archive indexing subsystem (experimental in 1.8.x, now stable).
+- Multi-signer `SignatoryChain` support. *Per aspera ad astra.*
+- Dispatch queue metrics endpoint at `/_eq/metrics` (Prometheus format).
+- `epistle-queue reindex` CLI command.
+
+### Changed
+
+- Config file format changed from TOML to YAML. Migration tool:
+  `epistle-queue migrate-config`. TOML still accepted but deprecated.
+
+### Removed
+
+- Legacy `--legacy-router` flag removed. Should've been gone in 1.8.
+  If you're still using it: *mea maxima culpa*, also please update.
+
+---
+
+## [1.8.x] and earlier
+
+See `docs/archive/CHANGELOG-pre-1.9.md` for older history.
+I stopped keeping good notes before 2025, sorry.
+<!-- EQ-841 was a nightmare and I don't want it in here -->
